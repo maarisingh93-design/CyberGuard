@@ -1,3 +1,4 @@
+import io
 import math
 import secrets
 import time
@@ -13,14 +14,18 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     session,
     url_for,
 )
 
-from app import db
+from app import db, model_info
+from app.report import build_report
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL = joblib.load(BASE_DIR / "models" / "decision_tree.joblib")
+RF_MODEL = joblib.load(BASE_DIR / "models" / "random_forest.joblib")
+RF_MODEL.n_jobs = 1  # small requests: one thread is faster than starting many
 FEATURE_COLUMNS = joblib.load(BASE_DIR / "models" / "feature_columns.joblib")
 MAX_BATCH = 1000
 DEMO_PATH = BASE_DIR / "data" / "processed" / "demo_flows.parquet"
@@ -47,6 +52,8 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    # The 8 hours count from the login. Dashboard auto-refresh must not extend them.
+    SESSION_REFRESH_EACH_REQUEST=False,
 )
 db.init_db()
 
@@ -68,16 +75,33 @@ def features_to_values(features):
 
 
 def classify(rows):
+    """Classify flows with the Decision Tree and grade each alert with the Random Forest.
+
+    prediction: the Decision Tree's verdict (Normal or Attack).
+    risk: None for Normal flows. For Attack flows, High when the Random Forest
+    agrees and Medium when it does not (see model_info.RISK_TIERS for the numbers).
+    """
     frame = pd.DataFrame(rows, columns=FEATURE_COLUMNS)
-    predictions = MODEL.predict(frame)
+    tree_votes = MODEL.predict(frame)
     probabilities = MODEL.predict_proba(frame)[:, 1]
-    return [
-        {
-            "prediction": "Attack" if int(p) == 1 else "Normal",
-            "attack_probability": round(float(prob), 4),
-        }
-        for p, prob in zip(predictions, probabilities)
-    ]
+    forest_votes = RF_MODEL.predict(frame)
+
+    results = []
+    for tree_vote, forest_vote, probability in zip(tree_votes, forest_votes, probabilities):
+        if int(tree_vote) != 1:
+            prediction, risk = "Normal", "None"
+        elif int(forest_vote) == 1:
+            prediction, risk = "Attack", "High"
+        else:
+            prediction, risk = "Attack", "Medium"
+        results.append(
+            {
+                "prediction": prediction,
+                "attack_probability": round(float(probability), 4),
+                "risk": risk,
+            }
+        )
+    return results
 
 
 def login_required(view):
@@ -159,6 +183,36 @@ def dashboard():
     return render_template("dashboard.html", username=session.get("username"))
 
 
+@app.route("/models")
+@login_required
+def models_page():
+    return render_template(
+        "models.html",
+        username=session.get("username"),
+        test_set=model_info.TEST_SET,
+        metrics=model_info.MODEL_METRICS,
+        per_attack=model_info.PER_ATTACK,
+        depth=model_info.DEPTH,
+        tiers=model_info.RISK_TIERS,
+        limitations=model_info.LIMITATIONS,
+    )
+
+
+@app.route("/report.pdf")
+@login_required
+def report_pdf():
+    buffer = io.BytesIO()
+    if not build_report(buffer):
+        return "No detections yet. Run simulated traffic on the dashboard first.", 400
+    buffer.seek(0)
+    return send_file(
+        buffer,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name="cyberguard_security_report.pdf",
+    )
+
+
 @app.route("/api/simulate")
 @login_required
 def simulate():
@@ -194,6 +248,7 @@ def history():
         {
             "summary": db.summary(),
             "attack_types": db.attack_types(),
+            "risk_counts": db.risk_counts(),
             "alerts": db.recent_alerts(limit),
         }
     )

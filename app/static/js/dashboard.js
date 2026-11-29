@@ -6,6 +6,8 @@ const statusEl = document.getElementById("status");
 const totalEl = document.getElementById("total-count");
 const normalEl = document.getElementById("normal-count");
 const attackEl = document.getElementById("attack-count");
+const highEl = document.getElementById("high-count");
+const mediumEl = document.getElementById("medium-count");
 const emptyMsg = document.getElementById("empty-msg");
 const table = document.getElementById("alerts-table");
 const tbody = document.getElementById("alerts-body");
@@ -33,12 +35,20 @@ const typesChart = new Chart(document.getElementById("types-chart"), {
   },
 });
 
+function riskClass(risk) {
+  if (risk === "High") return "risk-high";
+  if (risk === "Medium") return "risk-medium";
+  return "";
+}
+
 function renderHistory(data) {
   const normal = data.summary.Normal;
   const attack = data.summary.Attack;
   totalEl.textContent = normal + attack;
   normalEl.textContent = normal;
   attackEl.textContent = attack;
+  highEl.textContent = data.risk_counts.High || 0;
+  mediumEl.textContent = data.risk_counts.Medium || 0;
 
   ratioChart.data.datasets[0].data = [normal, attack];
   ratioChart.update();
@@ -50,16 +60,19 @@ function renderHistory(data) {
   tbody.replaceChildren();
   for (const alert of data.alerts) {
     const row = document.createElement("tr");
+    const risk = alert.risk || "n/a";
     const cells = [
-      new Date(alert.created_at).toLocaleString(),
-      "Attack",
-      alert.status,
-      alert.attack_probability.toFixed(2),
-      alert.true_label || "unknown (live traffic)",
+      [new Date(alert.created_at).toLocaleString(), ""],
+      ["Attack", ""],
+      [risk, riskClass(risk)],
+      [alert.status, ""],
+      [alert.attack_probability.toFixed(2), ""],
+      [alert.true_label || "unknown (live traffic)", ""],
     ];
-    for (const text of cells) {
+    for (const [text, cssClass] of cells) {
       const td = document.createElement("td");
       td.textContent = text;
+      if (cssClass) td.className = cssClass;
       row.appendChild(td);
     }
     tbody.appendChild(row);

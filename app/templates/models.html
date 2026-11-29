@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CyberGuard Models</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <h1>CyberGuard</h1>
+    <span class="subtitle">Model comparison</span>
+    <nav class="topnav">
+      <a href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a href="{{ url_for('models_page') }}" aria-current="page">Models</a>
+    </nav>
+    <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+      <span class="muted">{{ username }}</span>
+      <button type="submit" class="secondary">Sign out</button>
+    </form>
+  </header>
+
+  <main class="container">
+    <section class="panel spaced">
+      <h2>Results on the test set</h2>
+      <p class="note">Test set: {{ test_set }}. Models were trained once on an 80% stratified split of CICIDS2017 and measured on the remaining 20%.</p>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Role</th>
+              <th>Accuracy</th>
+              <th>Precision</th>
+              <th>Recall</th>
+              <th>F1</th>
+              <th>False alarms</th>
+              <th>Missed attacks</th>
+              <th>Training time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in metrics %}
+            <tr>
+              <td>{{ m.name }}</td>
+              <td>{{ m.role }}</td>
+              <td>{{ m.accuracy }}</td>
+              <td>{{ m.precision }}</td>
+              <td>{{ m.recall }}</td>
+              <td>{{ m.f1 }}</td>
+              <td>{{ m.fp }}</td>
+              <td>{{ m.fn }}</td>
+              <td>{{ m.train_time }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">A model that calls every flow Benign scores 0.8492 accuracy, so accuracy alone says little here. Missed attacks cost more than false alarms, which is why the Decision Tree is the primary model.</p>
+    </section>
+
+    <section class="panel spaced">
+      <h2>Recall by attack type</h2>
+      <div class="chart-box tall"><canvas id="recall-chart"></canvas></div>
+      <p class="note">Types with 2 to 7 test flows (Heartbleed, SQL Injection, Infiltration) are too small to judge. Bot is the weakest large class.</p>
+    </section>
+
+    <section class="panel spaced">
+      <h2>How risk levels are decided</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead>
+            <tr>
+              <th>Risk</th>
+              <th>Rule</th>
+              <th>Flows flagged</th>
+              <th>Real attacks</th>
+              <th>Share that were real</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in tiers %}
+            <tr>
+              <td class="risk-{{ t.level|lower }}">{{ t.level }}</td>
+              <td>{{ t.rule }}</td>
+              <td>{{ t.flows }}</td>
+              <td>{{ t.attacks }}</td>
+              <td>{{ t.precision }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The Isolation Forest is not part of the rule: on its own it flagged 4,024 flows and none was an attack.</p>
+    </section>
+
+    <section class="panel spaced">
+      <h2>Tree depth and overfitting</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead>
+            <tr>
+              <th>Max depth</th>
+              <th>Train F1</th>
+              <th>Test F1</th>
+              <th>Test recall</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in depth %}
+            <tr>
+              <td>{{ d.depth }}</td>
+              <td>{{ d.train_f1 }}</td>
+              <td>{{ d.test_f1 }}</td>
+              <td>{{ d.test_recall }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Depth 3 underfits. With no limit the training score keeps rising while the test score drops slightly, a mild sign of overfitting.</p>
+    </section>
+
+    <section class="panel spaced">
+      <h2>Limitations</h2>
+      <ul class="note-list">
+        {% for item in limitations %}
+        <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/chart.umd.min.js') }}"></script>
+  <script>
+    Chart.defaults.color = "#8b949e";
+    Chart.defaults.borderColor = "#30363d";
+    const perAttack = {{ per_attack | tojson }};
+    new Chart(document.getElementById("recall-chart"), {
+      type: "bar",
+      data: {
+        labels: perAttack.map((item) => item.label),
+        datasets: [
+          { label: "Decision Tree", data: perAttack.map((item) => item.dt), backgroundColor: "#58a6ff" },
+          { label: "Random Forest", data: perAttack.map((item) => item.rf), backgroundColor: "#d29922" },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { x: { min: 0, max: 100, title: { display: true, text: "Recall (%)" } } },
+      },
+    });
+  </script>
+</body>
+</html>

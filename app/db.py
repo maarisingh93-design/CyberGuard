@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -14,7 +15,8 @@ CREATE TABLE IF NOT EXISTS detections (
     model TEXT NOT NULL,
     prediction TEXT NOT NULL CHECK (prediction IN ('Normal', 'Attack')),
     attack_probability REAL NOT NULL,
-    true_label TEXT
+    true_label TEXT,
+    risk TEXT
 );
 
 CREATE TABLE IF NOT EXISTS alerts (
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged'))
 );
+
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -30,6 +33,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
     created_at TEXT NOT NULL
 );
+
 CREATE INDEX IF NOT EXISTS idx_detections_created ON detections(created_at);
 CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
 """
@@ -47,6 +51,10 @@ def init_db():
     conn = get_connection()
     try:
         conn.executescript(SCHEMA)
+        # Older databases were created before the risk column existed.
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(detections)")]
+        if "risk" not in columns:
+            conn.execute("ALTER TABLE detections ADD COLUMN risk TEXT")
         conn.commit()
     finally:
         conn.close()
@@ -61,10 +69,18 @@ def save_detections(results, source, model="decision_tree"):
             cursor = conn.execute(
                 """
                 INSERT INTO detections
-                    (created_at, source, model, prediction, attack_probability, true_label)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (created_at, source, model, prediction, attack_probability, true_label, risk)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (now, source, model, r["prediction"], r["attack_probability"], r.get("true_label")),
+                (
+                    now,
+                    source,
+                    model,
+                    r["prediction"],
+                    r["attack_probability"],
+                    r.get("true_label"),
+                    r.get("risk"),
+                ),
             )
             if r["prediction"] == "Attack":
                 conn.execute(
@@ -82,7 +98,7 @@ def recent_alerts(limit=20):
         rows = conn.execute(
             """
             SELECT alerts.id, alerts.created_at, alerts.status,
-                   detections.attack_probability, detections.true_label
+                   detections.attack_probability, detections.true_label, detections.risk
             FROM alerts
             JOIN detections ON detections.id = alerts.detection_id
             ORDER BY alerts.id DESC
@@ -108,6 +124,7 @@ def summary():
     finally:
         conn.close()
 
+
 def attack_types():
     conn = get_connection()
     try:
@@ -122,7 +139,25 @@ def attack_types():
         ).fetchall()
         return [{"label": row["label"], "count": row["n"]} for row in rows]
     finally:
-        conn.close()   
+        conn.close()
+
+
+def risk_counts():
+    """Number of alerts per risk level. Alerts saved before risk existed count as Unknown."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT COALESCE(detections.risk, 'Unknown') AS risk, COUNT(*) AS n
+            FROM alerts
+            JOIN detections ON detections.id = alerts.detection_id
+            GROUP BY risk
+            """
+        ).fetchall()
+        return {row["risk"]: row["n"] for row in rows}
+    finally:
+        conn.close()
+
 
 # A fake hash used when the username does not exist, so a wrong username and
 # a wrong password take about the same time to answer.
