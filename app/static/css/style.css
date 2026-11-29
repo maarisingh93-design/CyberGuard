@@ -87,7 +87,7 @@ table.plain td:nth-child(2) { color: inherit; font-weight: inherit; }
   margin-bottom: 24px;
 }
 
-.chart-box { position: relative; height: 260px; }
+.chart-box { position: relative; height: 360px; }
 .chart-box.tall { height: 460px; }
 
 .login-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; }

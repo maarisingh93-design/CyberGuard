@@ -32,6 +32,7 @@ const typesChart = new Chart(document.getElementById("types-chart"), {
     responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { display: false } },
+    scales: { y: { ticks: { autoSkip: false } } },
   },
 });
 
